@@ -1,15 +1,10 @@
 # RuView-C3 (eksperymentalny)
 
 Port strumieniowania CSI z [RuView](https://github.com/ruvnet/RuView) na ESP32-C3 SuperMini.
-**Stan: nie powstał jeszcze żaden BIN ani APK; kod nie był testowany na sprzęcie.** Sprawdzono: testy na komputerze (`sh tests/run.sh`), zgodność ramki z parserem serwera RuView oraz kontrolę składni/typów z zamiennikami części SDK.
+**Stan: APK i BIN budują się w GitHub Actions (pliki w Releases). Nie były jeszcze testowane na płytce ani telefonie.**
 
-## Jak uzyskać RuView-C3.apk i RuView-C3.bin
-1. Utwórz na GitHubie nowe repozytorium (gałąź `main`).
-2. Wgraj całą zawartość tego folderu, łącznie z ukrytym katalogiem `.github`.
-3. Zakładka **Actions** → „Build RuView-C3” (rusza po wgraniu; można też „Run workflow”).
-4. Po zielonym wyniku oba pliki są w zakładce **Releases**.
-
-Jeśli build się nie powiedzie, skopiuj log błędu z Actions.
+## Pobieranie
+[RuView-C3.apk](../../releases/latest/download/RuView-C3.apk) · [RuView-C3.bin](../../releases/latest/download/RuView-C3.bin)
 
 ## Flashowanie
     esptool.py --chip esp32c3 write_flash 0x0 RuView-C3.bin
