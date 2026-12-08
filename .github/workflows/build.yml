@@ -1,0 +1,59 @@
+name: Build RuView-C3
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/run.sh
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.2
+          target: esp32c3
+          path: firmware
+          command: idf.py build && idf.py merge-bin -o RuView-C3.bin && idf.py size
+      - run: python3 tests/check_image.py firmware/build/RuView-C3.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: firmware/build/RuView-C3.bin
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - run: gradle -p android --no-daemon assembleDebug
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk RuView-C3.apk
+      - run: |
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose RuView-C3.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: RuView-C3.apk
+          if-no-files-found: error
+  release:
+    needs: [firmware, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: >
+          gh release create "build-${{ github.run_number }}" RuView-C3.apk RuView-C3.bin
+          --repo "${{ github.repository }}" --target "${{ github.sha }}"
+          --title "RuView-C3 build ${{ github.run_number }}"
+          --notes "Experimental build. Flash RuView-C3.bin at offset 0x0."
+        env:
+          GH_TOKEN: ${{ github.token }}
