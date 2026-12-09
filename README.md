@@ -38,3 +38,6 @@ Częstotliwość ramek zależy od routera (cel: ok. 20/s).
 Brak OTA i trybu promiscuous. Zapis konfiguracji i subskrypcja wymagają kodu urządzenia.
 HTTP i UDP nie są szyfrowane: używaj tylko w zaufanej sieci. `/status` jest dostępny bez kodu.
 APK jest podpisany kluczem debug (do testów, nie do sklepu).
+
+## Panel w aplikacji
+Ciemny panel pokazuje RSSI, wariancję RSSI i wskaźnik **RUCH / SPOKÓJ** z prawdziwych pomiarów CSI. Najpierw naciśnij „Kalibruj pusty pokój” (10 s bez ruchu w pobliżu płytki i routera). Panel wykrywa zmianę sygnału względem tej kalibracji. Nie pokazuje liczby osób, pozycji, pozy ani tętna: ESP32-C3 tego nie zapewnia.

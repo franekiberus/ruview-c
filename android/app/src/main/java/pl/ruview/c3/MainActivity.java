@@ -38,6 +38,8 @@ public final class MainActivity extends Activity {
     private TextView status, live;
     private Button liveButton;
     private ChartView rssiChart, meanChart, csiChart;
+    private DashView dash;
+    private final MotionEstimator motion = new MotionEstimator();
     private SharedPreferences prefs;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback wifiCallback;
@@ -67,6 +69,14 @@ public final class MainActivity extends Activity {
         button(root, "Zapisz w urządzeniu", v -> saveConfig());
         button(root, "Diagnostyka połączenia", v -> diagnose());
         status = label(root, "");
+        dash = new DashView(this);
+        root.addView(dash, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (360 * getResources().getDisplayMetrics().density)));
+        refreshDash(null, 0);
+        button(root, "Kalibruj pusty pokój (10 s)", v -> {
+            motion.startCalibration(SystemClock.elapsedRealtime());
+            refreshDash(null, SystemClock.elapsedRealtime());
+        });
         liveButton = button(root, "Start podglądu", v -> {
             if (streamThread == null) startStream();
             else stopStream();
@@ -79,6 +89,7 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         scroll.addView(root);
         setContentView(scroll);
         bindToWifi();
@@ -277,6 +288,8 @@ public final class MainActivity extends Activity {
                 for (float a : f.amplitude) mean += a;
                 mean /= f.amplitude.length;
                 float meanValue = mean;
+                long frameTime = now;
+                motion.feed(f.amplitude, f.rssi, now);
                 String info = String.format(Locale.US,
                         "Węzeł %d, %d MHz\nRSSI %d dBm, szum %d dBm\nPodnośne: %d\n"
                                 + "Ramki: %d, utracone: %d, %.1f/s",
@@ -286,6 +299,7 @@ public final class MainActivity extends Activity {
                     rssiChart.push(f.rssi);
                     meanChart.push(meanValue);
                     csiChart.series(f.amplitude);
+                    refreshDash(f, frameTime);
                 });
             }
         } catch (IOException e) {
@@ -294,6 +308,40 @@ public final class MainActivity extends Activity {
                 live.setText("Błąd UDP: " + e.getMessage());
             });
         }
+    }
+
+    private void refreshDash(RvFrame f, long now) {
+        String state, hint, l1 = "", l2 = "";
+        int color;
+        if (f == null && !motion.calibrating()) {
+            state = "BRAK DANYCH";
+            color = 0xFF8A94A6;
+            hint = "Uruchom podgląd, potem skalibruj pusty pokój";
+        } else if (motion.calibrating()) {
+            state = "KALIBRACJA";
+            color = 0xFFF2B84B;
+            hint = "Nie ruszaj się w pobliżu płytki i routera";
+        } else if (!motion.calibrated()) {
+            state = "NIESKALIBROWANY";
+            color = 0xFF8A94A6;
+            hint = "Naciśnij: Kalibruj pusty pokój";
+        } else if (motion.moving(now)) {
+            state = "RUCH";
+            color = 0xFFEF4444;
+            hint = "Zmiana sygnału względem pustego pokoju";
+        } else {
+            state = "SPOKÓJ";
+            color = 0xFF22C55E;
+            hint = "Sygnał zgodny z pustym pokojem";
+        }
+        float[] bars = new float[0];
+        if (f != null) {
+            l1 = String.format(Locale.US, "RSSI %d dBm   szum %d dBm", f.rssi, f.noise);
+            l2 = String.format(Locale.US, "wariancja RSSI %.1f   zmiana CSI %.0f%%",
+                    motion.rssiVariance(), motion.level() * 100);
+            bars = f.amplitude;
+        }
+        dash.update(state, color, motion.level(), motion.calibrationProgress(now), l1, l2, hint, bars);
     }
 
     private void post(Thread owner, Runnable r) {
