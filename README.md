@@ -41,3 +41,7 @@ APK jest podpisany kluczem debug (do testów, nie do sklepu).
 
 ## Panel w aplikacji
 Ciemny panel pokazuje RSSI, wariancję RSSI i wskaźnik **RUCH / SPOKÓJ** z prawdziwych pomiarów CSI. Najpierw naciśnij „Kalibruj pusty pokój” (10 s bez ruchu w pobliżu płytki i routera). Panel wykrywa zmianę sygnału względem tej kalibracji. Nie pokazuje liczby osób, pozycji, pozy ani tętna: ESP32-C3 tego nie zapewnia.
+
+## Działanie w tle
+Po „Start podglądu” aplikacja uruchamia usługę w tle (powiadomienie „RuView-C3” z przyciskiem Zatrzymaj). Odbiera dane także przy wyłączonym ekranie, liczy ruch i wysyła powiadomienie „Wykryto ruch” (po kalibracji). Nasłuchuje na UDP 5005, więc w polu „IP serwera” możesz podać IP telefonu. Zalecane: wyłącz oszczędzanie baterii dla aplikacji (Ustawienia → Aplikacje → RuView-C3 → Bateria → Bez ograniczeń), bo producenci telefonów potrafią zabijać usługi.
+To uproszczony odpowiednik serwera: nie uruchamia oryginalnego serwera RuView (Rust) i nie ma jego interfejsu WWW.

@@ -17,7 +17,7 @@ public final class MotionEstimator {
     private boolean calibrating, calibrated;
     private long calStart, lastMotion = -1;
 
-    public void startCalibration(long now) {
+    public synchronized void startCalibration(long now) {
         calibrating = true;
         calStart = now;
         calSum = 0;
@@ -25,7 +25,7 @@ public final class MotionEstimator {
         calSamples = 0;
     }
 
-    public void feed(float[] amp, int rssi, long now) {
+    public synchronized void feed(float[] amp, int rssi, long now) {
         rssiWindow[rssiIndex] = rssi;
         rssiIndex = (rssiIndex + 1) % rssiWindow.length;
         if (rssiCount < rssiWindow.length) rssiCount++;
@@ -69,21 +69,21 @@ public final class MotionEstimator {
         }
     }
 
-    public boolean calibrating() { return calibrating; }
-    public boolean calibrated() { return calibrated; }
+    public synchronized boolean calibrating() { return calibrating; }
+    public synchronized boolean calibrated() { return calibrated; }
 
-    public float calibrationProgress(long now) {
+    public synchronized float calibrationProgress(long now) {
         return calibrating ? Math.min(1f, (now - calStart) / (float) CALIBRATION_MS) : 0f;
     }
 
     /** 0 = as quiet as the baseline; 1 = very strong change. */
-    public float level() { return (float) Math.min(1.0, score / 12.0); }
+    public synchronized float level() { return (float) Math.min(1.0, score / 12.0); }
 
-    public boolean moving(long now) {
+    public synchronized boolean moving(long now) {
         return calibrated && lastMotion >= 0 && now - lastMotion < HOLD_MS;
     }
 
-    public float rssiVariance() {
+    public synchronized float rssiVariance() {
         if (rssiCount < 2) return 0;
         double m = 0, s = 0;
         for (int i = 0; i < rssiCount; i++) m += rssiWindow[i];

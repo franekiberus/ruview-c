@@ -1,7 +1,10 @@
 package pl.ruview.c3;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -43,8 +46,6 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback wifiCallback;
-    private volatile Thread streamThread;
-    private volatile DatagramSocket socket;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -66,6 +67,7 @@ public final class MainActivity extends Activity {
         port = field(root, "Port UDP serwera", "port", "5005", InputType.TYPE_CLASS_NUMBER);
         node = field(root, "Numer węzła (0–255)", "node", "1", InputType.TYPE_CLASS_NUMBER);
 
+        label(root, "IP tego telefonu (wpisz je jako IP serwera, aby płytka wysyłała dane do telefonu): " + localIp());
         button(root, "Zapisz w urządzeniu", v -> saveConfig());
         button(root, "Diagnostyka połączenia", v -> diagnose());
         status = label(root, "");
@@ -78,8 +80,8 @@ public final class MainActivity extends Activity {
             refreshDash(null, SystemClock.elapsedRealtime());
         });
         liveButton = button(root, "Start podglądu", v -> {
-            if (streamThread == null) startStream();
-            else stopStream();
+            if (polling) stopStream();
+            else startStream();
         });
         live = label(root, "Podgląd zatrzymany");
 
@@ -148,6 +150,23 @@ public final class MainActivity extends Activity {
         int h = (int) (150 * getResources().getDisplayMetrics().density);
         root.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h));
         return c;
+    }
+
+    private static String localIp() {
+        try {
+            for (java.util.Enumeration<java.net.NetworkInterface> n = java.net.NetworkInterface.getNetworkInterfaces();
+                 n.hasMoreElements(); ) {
+                java.net.NetworkInterface i = n.nextElement();
+                if (!i.getName().startsWith("wlan") || !i.isUp()) continue;
+                for (java.util.Enumeration<InetAddress> a = i.getInetAddresses(); a.hasMoreElements(); ) {
+                    InetAddress ip = a.nextElement();
+                    if (ip instanceof java.net.Inet4Address && !ip.isLoopbackAddress()) return ip.getHostAddress();
+                }
+            }
+        } catch (java.net.SocketException ignored) {
+            // fall through
+        }
+        return "brak (połącz z Wi-Fi)";
     }
 
     private static String text(EditText e) {
@@ -227,87 +246,77 @@ public final class MainActivity extends Activity {
         }).start();
     }
 
-    private void startStream() {
-        remember();
-        String address = text(device);
-        byte[] subscribe = ("RVSUB " + text(code)).getBytes(StandardCharsets.US_ASCII);
-        rssiChart.clear();
-        meanChart.clear();
-        csiChart.clear();
-        liveButton.setText("Stop podglądu");
-        live.setText("Czekam na dane…");
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        Thread t = new Thread(() -> receive(address, subscribe));
-        streamThread = t;
-        t.start();
-    }
-
-    private void receive(String address, byte[] subscribe) {
-        Thread self = Thread.currentThread();
-        try (DatagramSocket s = new DatagramSocket()) {
-            socket = s;
-            s.setSoTimeout(500);
-            InetAddress target = InetAddress.getByName(address);
-            byte[] buf = new byte[1500];
-            long lastSub = 0, lastData = SystemClock.elapsedRealtime(), lastDraw = 0;
-            long received = 0, lost = 0, previous = -1, windowStart = lastData, windowCount = 0;
-            double rate = 0;
-            while (streamThread == self) {
-                long now = SystemClock.elapsedRealtime();
-                if (now - lastSub >= 3000) {
-                    s.send(new DatagramPacket(subscribe, subscribe.length, target, SUB_PORT));
-                    lastSub = now;
-                }
-                DatagramPacket packet = new DatagramPacket(buf, buf.length);
-                try {
-                    s.receive(packet);
-                } catch (SocketTimeoutException e) {
-                    if (now - lastData > 3000) {
-                        post(self, () -> live.setText(
-                                "Brak danych. Sprawdź IP, kod dostępu i diagnostykę."));
-                    }
-                    continue;
-                }
-                if (!packet.getAddress().equals(target)) continue;
-                RvFrame f = RvFrame.parse(buf, packet.getLength());
-                if (f == null) continue;
-                now = SystemClock.elapsedRealtime();
-                lastData = now;
-                received++;
-                windowCount++;
-                if (previous >= 0 && f.sequence > previous + 1) lost += f.sequence - previous - 1;
-                previous = f.sequence;
-                if (now - windowStart >= 1000) {
-                    rate = windowCount * 1000.0 / (now - windowStart);
-                    windowStart = now;
-                    windowCount = 0;
-                }
-                if (now - lastDraw < 100) continue;   // redraw at 10 Hz
-                lastDraw = now;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private long shownFrameAt;
+    private boolean polling;
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            long now = SystemClock.elapsedRealtime();
+            RvFrame f = Hub.frame;
+            if (!Hub.running) {
+                stopPolling();
+                live.setText(Hub.message.isEmpty() ? "Podgląd zatrzymany" : Hub.message);
+                return;
+            }
+            if (f != null && Hub.frameAt != shownFrameAt) {
+                shownFrameAt = Hub.frameAt;
                 float mean = 0;
                 for (float a : f.amplitude) mean += a;
                 mean /= f.amplitude.length;
-                float meanValue = mean;
-                long frameTime = now;
-                motion.feed(f.amplitude, f.rssi, now);
-                String info = String.format(Locale.US,
+                live.setText(String.format(Locale.US,
                         "Węzeł %d, %d MHz\nRSSI %d dBm, szum %d dBm\nPodnośne: %d\n"
-                                + "Ramki: %d, utracone: %d, %.1f/s",
-                        f.node, f.freqMhz, f.rssi, f.noise, f.amplitude.length, received, lost, rate);
-                post(self, () -> {
-                    live.setText(info);
-                    rssiChart.push(f.rssi);
-                    meanChart.push(meanValue);
-                    csiChart.series(f.amplitude);
-                    refreshDash(f, frameTime);
-                });
+                                + "Ramki: %d, utracone: %d, %.1f/s\nDziała w tle, także po wyłączeniu ekranu",
+                        f.node, f.freqMhz, f.rssi, f.noise, f.amplitude.length,
+                        Hub.received, Hub.lost, Hub.rate));
+                rssiChart.push(f.rssi);
+                meanChart.push(mean);
+                csiChart.series(f.amplitude);
+            } else if (f == null || now - Hub.frameAt > 3000) {
+                live.setText("Czekam na dane… Sprawdź IP, kod dostępu i diagnostykę.");
             }
-        } catch (IOException e) {
-            post(self, () -> {
-                stopStream();
-                live.setText("Błąd UDP: " + e.getMessage());
-            });
+            refreshDash(f != null && now - Hub.frameAt <= 3000 ? f : null, now);
+            ui.postDelayed(this, 200);
         }
+    };
+
+    private void startStream() {
+        remember();
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+        Intent service = new Intent(this, SensorService.class)
+                .putExtra(SensorService.EXTRA_DEVICE, text(device))
+                .putExtra(SensorService.EXTRA_CODE, text(code));
+        startForegroundService(service);
+        Hub.running = true;
+        rssiChart.clear();
+        meanChart.clear();
+        csiChart.clear();
+        live.setText("Czekam na dane…");
+        startPolling();
+    }
+
+    private void startPolling() {
+        if (polling) return;
+        polling = true;
+        liveButton.setText("Stop podglądu");
+        ui.post(poll);
+    }
+
+    private void stopPolling() {
+        polling = false;
+        ui.removeCallbacks(poll);
+        liveButton.setText("Start podglądu");
+    }
+
+    private void stopStream() {
+        startService(new Intent(this, SensorService.class).setAction(SensorService.ACTION_STOP));
+        Hub.running = false;
+        stopPolling();
+        live.setText("Podgląd zatrzymany");
     }
 
     private void refreshDash(RvFrame f, long now) {
@@ -344,24 +353,15 @@ public final class MainActivity extends Activity {
         dash.update(state, color, motion.level(), motion.calibrationProgress(now), l1, l2, hint, bars);
     }
 
-    private void post(Thread owner, Runnable r) {
-        runOnUiThread(() -> {
-            if (streamThread == owner) r.run();
-        });
-    }
-
-    private void stopStream() {
-        streamThread = null;
-        DatagramSocket s = socket;
-        if (s != null) s.close();
-        liveButton.setText("Start podglądu");
-        live.setText("Podgląd zatrzymany");
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (Hub.running) startPolling();
     }
 
     @Override
     protected void onStop() {
-        if (streamThread != null) stopStream();
+        stopPolling();                      // the service keeps running
         super.onStop();
     }
 
